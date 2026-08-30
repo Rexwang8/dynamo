@@ -469,10 +469,10 @@ def test_cluster_variants_require_a_successful_generation_phase() -> None:
 def test_compatible_gpu_count_uses_kubernetes_product_labels() -> None:
     inventory = {
         "gpuProducts": {
-            "NVIDIA H200 NVL": {"nodes": 2, "gpus": 8},
+            "Standard_ND96isr_H100_v5": {"nodes": 2, "gpus": 8},
             "NVIDIA B200": {"nodes": 1, "gpus": 4},
         }
     }
 
-    assert run_cases.compatible_gpu_count(("h100", "h200"), inventory) == 8
+    assert run_cases.compatible_gpu_count(("h100",), inventory) == 8
     assert run_cases.compatible_gpu_count(("gb200",), inventory) == 0

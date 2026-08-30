@@ -151,7 +151,9 @@ def _cluster_inventory() -> dict[str, Any]:
     for node in payload.get("items", []):
         labels = node.get("metadata", {}).get("labels", {})
         capacity = node.get("status", {}).get("capacity", {})
-        product = labels.get("nvidia.com/gpu.product")
+        product = labels.get("nvidia.com/gpu.product") or labels.get(
+            "node.kubernetes.io/instance-type"
+        )
         gpu_count = capacity.get("nvidia.com/gpu")
         if not product or gpu_count is None:
             continue
