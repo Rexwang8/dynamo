@@ -12,3 +12,6 @@ recipe:
   source: recipes/qwen3-235b-a22b-fp8/trtllm/disagg/hopper/deploy.yaml
 sweeper:
   status: supported
+  directRenderer:
+    status: unsupported
+    reason: PR #13765 does not yet materialize the current disaggregated Candidate shape directly.

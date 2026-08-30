@@ -356,6 +356,53 @@ def test_renderer_failure_is_reported_without_hiding_other_phase(
     ).read_text() == "missing bridge\n"
 
 
+def test_known_unsupported_direct_renderer_does_not_run(
+    monkeypatch, tmp_path
+) -> None:
+    case_path = tmp_path / "qwen"
+    _write_case(case_path)
+    metadata = yaml.safe_load((case_path / "case.yaml").read_text())
+    metadata["sweeper"]["directRenderer"] = {
+        "status": "unsupported",
+        "reason": "Disaggregated Candidates are not yet supported.",
+    }
+    (case_path / "case.yaml").write_text(
+        yaml.safe_dump(metadata, sort_keys=False)
+    )
+    case = run_cases.load_case(case_path, output_root=tmp_path / "output")
+    config = SimpleNamespace(
+        goal=SimpleNamespace(is_pareto=False),
+        workload=object(),
+    )
+    candidate = SimpleNamespace(
+        config={"backend": "vllm"},
+        score=3.0,
+        used_gpus=4,
+        metrics={},
+        objectives=None,
+    )
+    monkeypatch.setattr(run_cases, "_run_v1_profiler", lambda _case: None)
+    monkeypatch.setattr(run_cases, "load_sweep_config", lambda _path: config)
+    monkeypatch.setattr(
+        run_cases,
+        "run_sweep",
+        lambda _config: SimpleNamespace(candidates=[candidate]),
+    )
+    renderers = []
+
+    def render(_candidate, _workload, _options, *, dgd_name, renderer):
+        renderers.append(renderer)
+        return f"kind: DynamoGraphDeployment\nname: {dgd_name}\n"
+
+    monkeypatch.setattr(run_cases, "render_dgd", render)
+
+    phases = run_cases.run_case(case)
+
+    assert renderers == ["aic"]
+    assert phases["sweeper-direct-materialization"]["status"] == "unsupported"
+    assert run_cases._overall_status(phases) == "passed"
+
+
 def test_report_contains_statuses_not_generated_artifact_inventory(
     monkeypatch, tmp_path
 ) -> None:

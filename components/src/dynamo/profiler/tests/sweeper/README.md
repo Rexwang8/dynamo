@@ -61,6 +61,11 @@ paired profiler and Sweeper inputs. `Unsupported` is a tracked coverage gap, not
 a skipped recipe. Reports preserve that status until the required AI Configurator and Sweeper
 support exists.
 
+PR #13765 also documents that its direct renderer cannot yet materialize the current
+disaggregated Candidate shape. Supported disaggregated rows therefore run the existing profiler,
+Sweeper search, and AIC materialization while reporting direct materialization as `unsupported`.
+This expected limitation does not fail the other implemented phases.
+
 ## Case contents
 
 Every case has a `case.yaml` file containing:

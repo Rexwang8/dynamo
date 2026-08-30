@@ -78,6 +78,8 @@ class MatrixCase:
     recipe_source: str
     sweeper_status: str
     sweeper_reason: str | None
+    direct_renderer_status: str
+    direct_renderer_reason: str | None
     output_dir: Path
     hardware_profile: HardwareProfile | None
 
@@ -243,6 +245,35 @@ def load_matrix_case(
         )
     if sweeper_reason is not None and not isinstance(sweeper_reason, str):
         raise TypeError(f"{metadata_path}: sweeper.reason must be a string")
+    direct_renderer = sweeper.get(
+        "directRenderer",
+        {
+            "status": (
+                "supported"
+                if sweeper_status == "supported"
+                else "unsupported"
+            ),
+            "reason": sweeper_reason,
+        },
+    )
+    if not isinstance(direct_renderer, dict):
+        raise TypeError(f"{metadata_path}: sweeper.directRenderer must be a mapping")
+    direct_renderer_status = _required_string(
+        direct_renderer, "status", metadata_path
+    )
+    if direct_renderer_status not in {"supported", "unsupported"}:
+        raise ValueError(
+            f"{metadata_path}: sweeper.directRenderer.status must be "
+            "supported or unsupported"
+        )
+    direct_renderer_reason = direct_renderer.get("reason")
+    if direct_renderer_status == "unsupported" and (
+        not isinstance(direct_renderer_reason, str)
+        or not direct_renderer_reason
+    ):
+        raise TypeError(
+            f"{metadata_path}: unsupported direct renderer requires a reason"
+        )
     if sweeper_status == "supported" and not recipe_path.is_file():
         raise ValueError(
             f"{metadata_path}: runnable recipe does not exist: {recipe_source}"
@@ -260,6 +291,8 @@ def load_matrix_case(
         recipe_source=recipe_source,
         sweeper_status=sweeper_status,
         sweeper_reason=sweeper_reason,
+        direct_renderer_status=direct_renderer_status,
+        direct_renderer_reason=direct_renderer_reason,
         output_dir=output_root / case_path.name,
         hardware_profile=hardware_profile,
     )
@@ -613,6 +646,15 @@ def run_case(case: ComparisonCase) -> dict[str, dict[str, Any]]:
         if candidate is not None and config is not None:
             for renderer in _RENDERERS:
                 phase_name = f"sweeper-{renderer}-materialization"
+                if (
+                    renderer == "direct"
+                    and case.matrix.direct_renderer_status == "unsupported"
+                ):
+                    phases[phase_name] = _phase(
+                        "unsupported",
+                        case.matrix.direct_renderer_reason,
+                    )
+                    continue
                 try:
                     rendered = render_dgd(
                         candidate,
@@ -751,6 +793,10 @@ def _report_document(
         "sweeperSupport": {
             "status": matrix.sweeper_status,
             "reason": matrix.sweeper_reason,
+            "directRenderer": {
+                "status": matrix.direct_renderer_status,
+                "reason": matrix.direct_renderer_reason,
+            },
         },
         "phases": phases,
         "command": shlex.join([sys.executable, *sys.argv]),
