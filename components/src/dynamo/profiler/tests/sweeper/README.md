@@ -3,138 +3,189 @@ SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES.
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Sweeper DGD comparison cases
+# DGDR and Sweeper recipe tests
 
-This directory compares how the existing DynamoGraphDeploymentRequest (DGDR) v1beta1 profiler and
-AI Simulate Sweeper materialize the same deployment intent. The cases are generation tests, not
-golden manifest tests: replica counts and engine settings can differ while both outputs remain
-valid.
+This suite tracks the hand-tuned recipe matrix from
+[issue #8469](https://github.com/ai-dynamo/dynamo/issues/8469). It runs the existing DGDR
+v1beta1 profiler and the AI Simulate Sweeper against the same deployment intent, then optionally
+deploys their generated `DynamoGraphDeployment` (DGD) resources on a Kubernetes cluster.
 
-The runner does not apply a `DynamoGraphDeployment` (DGD) to Kubernetes. Use the deployment tests
-under `tests/deploy/` for live-cluster lifecycle and inference validation.
+The suite answers two questions:
 
-## Test flow
+1. Can each implemented profiling path produce a DGD for a maintained recipe combination?
+2. Can that DGD become ready and serve a valid inference response on compatible hardware?
 
-Each case contains three inputs:
+It does not compare generated YAML byte-for-byte, require identical replica counts, benchmark
+performance, or test the future DGDR v2 controllers. The DGDR v2 API, run controller, publisher,
+and candidate lifecycle require separate tests after they are implemented.
+
+## Recipe matrix
+
+The `cases/` directory contains one directory for every row in the issue #8469 hand-tuned recipe
+table: 29 rows in total.
+
+| Model | Backend and mode | GPUs | GPU SKUs | Sweeper |
+| --- | --- | ---: | --- | --- |
+| DeepSeek-R1 | SGLang disaggregated, 8-GPU workers | 16 | H200 | Unsupported |
+| DeepSeek-R1 | SGLang disaggregated, 16-GPU workers | 32 | H200 | Unsupported |
+| DeepSeek-R1 | TensorRT-LLM disaggregated wide-EP | 36 | GB200 | Unsupported |
+| DeepSeek-R1 | vLLM disaggregated | 32 | H200 | Unsupported |
+| DeepSeek-V3.2-NVFP4 | TensorRT-LLM aggregated | 32 | GB200 | Unsupported |
+| DeepSeek-V3.2-NVFP4 | TensorRT-LLM disaggregated | 32 | GB200 | Unsupported |
+| GLM-5-NVFP4 | SGLang disaggregated | 20 | GB200 | Unsupported |
+| GPT-OSS 120B | TensorRT-LLM aggregated | 4 | GB200 | Supported |
+| GPT-OSS 120B | TensorRT-LLM disaggregated | 5 | GB200, B200 | Supported |
+| Kimi-K2.5-NVFP4 | TensorRT-LLM aggregated | 8 | B200 | Unsupported |
+| Kimi-K2.5-NVFP4 | TensorRT-LLM aggregated with KVBM | 8 | B200 | Unsupported |
+| Kimi-K2.5-NVFP4 | TensorRT-LLM aggregated with speculative decoding | 32 | B200 | Unsupported |
+| Llama-3.3-70B FP8 | vLLM aggregated | 4 | H100, H200 | Unsupported |
+| Llama-3.3-70B FP8 | vLLM disaggregated, single-node | 8 | H100, H200 | Unsupported |
+| Llama-3.3-70B FP8 | vLLM disaggregated, multi-node | 16 | H100, H200 | Unsupported |
+| Llama-3.3-70B FP8 | vLLM aggregated with GAIE | 4 | H100, H200 | Unsupported |
+| Llama-3.3-70B FP8 | vLLM disaggregated with GAIE | 8 | H100, H200 | Unsupported |
+| Nemotron-3-Super 120B FP8 | SGLang aggregated | 4 | H100, H200 | Unsupported |
+| Nemotron-3-Super 120B FP8 | SGLang disaggregated | 4 | H100, H200 | Unsupported |
+| Nemotron-3-Super 120B FP8 | TensorRT-LLM disaggregated | 4 | H100, H200 | Unsupported |
+| Nemotron-3-Super 120B FP8 | vLLM aggregated | 4 | H100, H200 | Unsupported |
+| Qwen3-235B-A22B FP8 | TensorRT-LLM aggregated | 16 | H100, H200 | Supported |
+| Qwen3-235B-A22B FP8 | TensorRT-LLM disaggregated | 16 | H100, H200 | Supported |
+| Qwen3-32B FP8 | TensorRT-LLM aggregated | 2 | H100, H200, A100 | Supported |
+| Qwen3-32B FP8 | TensorRT-LLM disaggregated | 8 | H100, H200, A100 | Supported |
+| Qwen3-32B FP8 | vLLM disaggregated | 8 | A100 | Unsupported |
+| Qwen3-32B | vLLM aggregated | 16 | H200 | Supported |
+| Qwen3-32B | vLLM disaggregated with KV routing | 16 | H200 | Supported |
+| Qwen3-VL-30B FP8 | vLLM aggregated multimodal | 1 | GB200 | Unsupported |
+
+`Supported` means that issue #8469 identifies a matching AI Configurator entry and this suite has
+paired profiler and Sweeper inputs. `Unsupported` is a tracked coverage gap, not a passing test or
+a skipped recipe. Reports preserve that status until the required AI Configurator and Sweeper
+support exists.
+
+## Case contents
+
+Every case has a `case.yaml` file containing:
+
+- Model, backend, deployment mode, GPU count, and compatible GPU families from issue #8469.
+- The maintained recipe path under `recipes/`.
+- The current Sweeper support status and, when unsupported, its reason.
+
+A runnable case also has:
 
 ```text
 cases/<case>/
-├── case.yaml             # description and reference-recipe provenance
-├── dgdr-v1beta1.yaml     # existing profiler input, without a Kubernetes wrapper
-├── sweeper.yaml          # native AI Simulate SmartSearchConfig
-└── recipe-dgd.yaml       # snapshot of a maintained hand-tuned recipe
+├── case.yaml
+├── dgdr-v1beta1.yaml
+└── sweeper.yaml
 ```
 
-The runner performs one comparison:
+The suite reads the maintained recipe directly from the repository. It does not copy the recipe
+into `cases/`, and there is no separate recipe source commit. The result's `revision` identifies the
+complete repository revision that supplied the test code, case metadata, and recipe.
+
+Unsupported rows intentionally contain only `case.yaml`. Adding placeholder profiler inputs would
+make unsupported combinations look executable. When support lands, add the paired inputs and
+change `sweeper.status` to `supported` in the same pull request.
+
+The three Kimi paths currently recorded in issue #8469 are not present on the PR #13765 base
+revision. Their reports set `recipe.present` to `false`. Keep the matrix paths unchanged until that
+recipe update reaches the stacked branch; do not substitute the older GB200 Kimi recipes because
+they do not represent the B200 rows in the matrix.
+
+## Offline test flow
+
+For a supported case, `run_cases.py` records these independent phases:
 
 ```text
-dgdr-v1beta1.yaml -> existing profiler -> dgdr-v1beta1-dgd.yaml
-sweeper.yaml      -> one search        -> sweeper-candidate.yaml
-                                      -> sweeper-aic-dgd.yaml
-                                      -> sweeper-direct-dgd.yaml
-recipe-dgd.yaml   -> reference only
+dgdr-v1beta1.yaml -> existing profiler -> existing-profiler-generation
+sweeper.yaml      -> Sweeper search    -> sweeper-search
+selected candidate -> AIC renderer     -> sweeper-aic-materialization
+selected candidate -> direct renderer  -> sweeper-direct-materialization
 ```
 
-Both Sweeper renderers consume the same selected candidate. A renderer failure is written as
-`sweeper-<renderer>-error.txt`; the other renderer still runs. The command exits nonzero after all
-requested cases have been attempted when any profiler or renderer fails.
+Each phase is `passed`, `failed`, or `not-run`. Unsupported matrix rows report Sweeper phases as
+`unsupported`. A supported case on hardware outside its declared matrix row reports
+`not-applicable`.
 
-`recipe-dgd.yaml` is reference evidence, not a universal expected output. Its source path and
-revision live in `case.yaml`. The snapshot must remain YAML-equivalent to that source.
+The offline flow exercises the standalone Sweeper and renderer APIs introduced by the Sweeper work.
+It does not submit a Kubernetes DGDR resource and therefore does not claim DGDR v2 end-to-end
+coverage.
 
-## Case catalog
+## Hardware profiles
 
-The initial catalog covers recipe combinations identified as supported by AI Configurator in
-[DGDR issue #8469](https://github.com/ai-dynamo/dynamo/issues/8469):
-
-| Case | Reference recipe |
-| --- | --- |
-| `gpt-oss-120b-trtllm-agg` | `recipes/gpt-oss-120b/trtllm/agg/deploy.yaml` |
-| `gpt-oss-120b-trtllm-disagg` | `recipes/gpt-oss-120b/trtllm/disagg/deploy.yaml` |
-| `qwen3-235b-fp8-trtllm-agg` | `recipes/qwen3-235b-a22b-fp8/trtllm/agg/hopper/deploy.yaml` |
-| `qwen3-235b-fp8-trtllm-disagg` | `recipes/qwen3-235b-a22b-fp8/trtllm/disagg/hopper/deploy.yaml` |
-| `qwen3-32b-fp8-trtllm-agg` | `recipes/qwen3-32b-fp8/trtllm/agg/deploy.yaml` |
-| `qwen3-32b-fp8-trtllm-disagg` | `recipes/qwen3-32b-fp8/trtllm/disagg/deploy.yaml` |
-| `qwen3-32b-vllm-agg` | `recipes/qwen3-32b/vllm/agg-round-robin/deploy.yaml` |
-| `qwen3-32b-vllm-disagg` | `recipes/qwen3-32b/vllm/disagg-kv-router/deploy.yaml` |
-
-Recipes outside this table remain valuable DGDR targets, but a case should not claim Sweeper
-coverage until AI Simulate supports its model, backend, and GPU SKU. Add those cases as support
-lands instead of accepting known fallback or unsupported behavior as a passing baseline.
-
-## Set up the environment
-
-Install Dynamo, AI Simulate, and the Planner dependencies from the branch under test. The runner
-needs network access for model metadata and Replay simulation data. It does not require
-`kubectl` or consume GPUs.
-
-Create a hardware profile outside the repository. The profile describes the hardware to evaluate;
-it does not contain credentials:
+A hardware profile describes the **deployment budget to evaluate**, not the total size of the
+contributor's cluster:
 
 ```yaml
 name: contributor-cluster
 profilerImage: nvcr.io/nvidia/ai-dynamo/dynamo-planner:<tag>
 hardware:
-  gpuSku: <supported-aic-sku>
-  vramMb: <gpu-memory-in-mib>
-  totalGpus: <cluster-gpu-budget>
-  numGpusPerNode: <gpus-per-node>
+  gpuSku: h200_sxm
+  totalGpus: 16
+  numGpusPerNode: 8
+  vramMb: 141312
   interconnect: nvlink
   rdma: true
 metadata:
-  provider: <provider-or-on-prem>
-  kubernetesVersion: <version>
-  notes: <optional-public-description>
+  provider: on-prem
 ```
 
-The profile overlays the baseline hardware in both `dgdr-v1beta1.yaml` and `sweeper.yaml`.
-Unspecified optional fields retain their baseline values. This keeps the logical model, backend,
-mode, workload, and SLA fixed while contributors evaluate different hardware. `profilerImage` is
-optional; when omitted, the case baseline image is used.
-When AI Simulate and DGDR use different names for a SKU, add `sweeperHardwareSku` at the top level.
-The runner translates DGDR's `gb200_sxm` to AI Simulate's `gb200` by default.
+The runner supplies the SKU and GPU budget to both profiling paths. This is necessary because both
+paths choose parallelism and replica settings from the available hardware.
 
-Do not put cluster names, credentials, tokens, registry passwords, or other sensitive values in a
-profile that will be committed.
+To preserve the issue #8469 recipe intent:
 
-## Run cases locally
+- `gpuSku` must belong to the case's compatible GPU families.
+- `totalGpus` must equal that recipe row's GPU count.
+- `numGpusPerNode` describes the contributor's node shape and cannot exceed `totalGpus`.
 
-Run one case:
+For example, an H100 profile can run rows that list H100, including H100/H200 alternatives, but
+reports H200-only and GB200 rows as `not-applicable`. Run separate profiles when one cluster offers
+several GPU products. The runner translates `gb200_sxm` to AI Simulate's `gb200` spelling.
+
+Do not include credentials, cluster names, registry passwords, or other sensitive values in a
+profile that may be committed.
+
+## Run offline generation
+
+Install Dynamo, AI Simulate, and Planner dependencies from the revision under test. The profilers
+may download model metadata and Replay simulation data, but do not require GPUs or Kubernetes.
+
+Run all 29 matrix rows:
 
 ```bash
 python components/src/dynamo/profiler/tests/sweeper/run_cases.py \
   --hardware-profile /path/to/hardware-profile.yaml \
   --report \
-  --tested-by github-handle \
-  qwen3-32b-vllm-disagg
+  --tested-by <github-handle>
 ```
 
-Run every case:
+Run selected rows:
 
 ```bash
 python components/src/dynamo/profiler/tests/sweeper/run_cases.py \
   --hardware-profile /path/to/hardware-profile.yaml \
   --report \
-  --tested-by github-handle
+  --tested-by <github-handle> \
+  qwen3-32b-fp8-trtllm-agg \
+  qwen3-32b-fp8-trtllm-disagg
 ```
 
-Without `--hardware-profile`, the runner uses each case's baseline hardware. Baselines reproduce the
-source recipe investigation; they do not restrict which hardware contributors can evaluate.
+Without `--hardware-profile`, supported cases use their checked-in baseline hardware.
 
-## Run cases in CI
+## Results and diagnostics
 
-Start the `Sweeper DGD comparison` workflow from the GitHub Actions page. Provide the AI Simulate
-GPU SKU, GPU budget, GPUs per node, and an optional subset of case names. The job runs the same
-command as the local flow and uploads the complete ignored `generated/` directory as a workflow
-artifact.
+With `--report`, each selected row writes the durable results:
 
-The workflow uses a hosted CPU runner because both paths model the supplied hardware rather than
-executing inference on it. A successful workflow result is therefore an offline-generation result,
-not evidence that the contributor owns or validated the specified hardware.
+```text
+generated/<case>/report.json
+generated/<case>/report.md
+```
 
-## Interpret outputs
+The report contains the overall status, phase statuses, recipe intent, expected and evaluated
+hardware, software versions, repository revision, contributor, and optional cluster outcomes. It
+does not embed candidate data or an inventory of generated files.
 
-The ignored `generated/<case>/` directory contains:
+Supported cases also leave ignored intermediate diagnostics in the same directory:
 
 ```text
 resolved-dgdr-v1beta1.yaml
@@ -144,22 +195,14 @@ sweeper-candidate.yaml
 sweeper-aic-dgd.yaml
 sweeper-direct-dgd.yaml
 sweeper-<renderer>-error.txt
-report.json
-report.md
 ```
 
-The resolved inputs show the exact profile values used. `sweeper-candidate.yaml` is the selected
-search result and is not deployable. The three `*-dgd.yaml` files are deployable manifests produced
-by the existing profiler or a Sweeper renderer. `report.json` is the aggregation source of truth;
-`report.md` is its reviewable summary.
-
-Reports record the test identity, Git revision, package versions, logical intent, hardware profile,
-selected-candidate metrics, artifact hashes, timestamps, and errors. They explicitly use the scope
-`offline-generation`; they must not be presented as proof that a DGD ran on a cluster.
+These files connect generation to the cluster test and help diagnose failures. They are not result
+records and must not be committed. CI may retain them as temporary workflow artifacts.
 
 ## Validate generated DGDs on a cluster
 
-After generation, connect `kubectl` to the target cluster and run:
+After offline generation, connect `kubectl` to compatible hardware and run:
 
 ```bash
 python -m pytest tests/deploy/test_sweeper_cases.py \
@@ -172,50 +215,54 @@ python -m pytest tests/deploy/test_sweeper_cases.py \
   -v -s
 ```
 
-The default variants provide a three-way comparison:
+The cluster test discovers only supported cases that completed offline generation. For each
+selected variant it:
 
-- `dgdr-v1beta1` deploys the existing profiler output.
-- `sweeper-aic` deploys the Sweeper candidate rendered through AI Configurator.
-- `reference` deploys the hand-tuned recipe snapshot.
-- `sweeper-direct` is available as an explicit fourth variant.
+1. Verifies that the cluster exposes enough GPUs from a compatible family.
+2. Reads generated DGDs from the ignored diagnostic directory.
+3. Reads the `reference` variant directly from the maintained recipe.
+4. Applies any supporting resources from a multi-document recipe.
+5. Reuses `tests/deploy/test_dgd.py` to wait for readiness and send an OpenAI-compatible request.
+6. Cleans up and records the outcome in `report.json` and `report.md`.
 
-The test reuses the lifecycle in `tests/deploy/test_dgd.py`: it applies each DGD, waits for pods and
-the model endpoint, sends an OpenAI-compatible chat request, validates the response, collects logs,
-and cleans up. After each attempt, it appends the pass or failure result and an aggregate GPU
-inventory from Kubernetes node labels to `report.json` and regenerates `report.md`. The report scope
-then changes from `offline-generation` to `cluster-validation`.
+The variants mean:
 
-The related suites remain separate:
+- `dgdr-v1beta1`: DGD generated by the existing profiler.
+- `sweeper-aic`: Sweeper candidate materialized through AI Configurator.
+- `sweeper-direct`: Sweeper candidate materialized by the direct renderer.
+- `reference`: Maintained hand-tuned recipe from `case.yaml`.
 
-- `tests/deploy/test_dgdr.py` owns DGDR API validation and controller lifecycle coverage.
-- `tests/deploy/test_dgdr_h100.py` is the existing H100-specific nightly compatibility matrix.
+This proves that a generated DGD can deploy and serve inference. It does not exercise the DGDR
+resource or controller lifecycle.
 
-The portable case suite does not invoke or replace the H100 matrix.
+## Run in GitHub Actions
 
-## Contribute hardware results
+Start the `Sweeper DGD comparison` workflow manually and provide a GPU SKU, recipe GPU budget, and
+GPUs per node. The workflow runs the same offline command and uploads the ignored generated
+directory for diagnosis.
 
-Normal runs write only ignored files. To propose a result for aggregation:
+The hosted runner models the supplied hardware. It does not have that GPU hardware, deploy DGDs, or
+produce cluster-validation evidence.
 
-1. Run the case with `--report` and a sanitized hardware profile.
-2. Review `report.md` and `report.json` for identifying or sensitive information.
-3. Copy both files into
-   `components/src/dynamo/profiler/tests/sweeper/results/<gpu-sku>/<run-id>/<case>/`.
-4. Add one row to `results/README.md`.
-5. Open a pull request. The report scope states whether it covers offline generation or live
-   deployment and inference.
+## Contribute a hardware result
 
-Do not commit `.cache/`, model data, raw credentials, or generated DGD files. The report contains
-their hashes so a CI or local artifact bundle can be matched to the submitted record.
+Normal runs remain ignored. To contribute results:
 
-## Maintain reference snapshots
+1. Run offline generation with a sanitized hardware profile and `--report`.
+2. Run the Kubernetes validation for the generated, compatible cases.
+3. Review `report.md` and `report.json` for sensitive information.
+4. Copy only those two files into
+   `results/<gpu-family>/<run-id>/<case>/`.
+5. Add each report to `results/README.md` and open a pull request.
 
-After a source recipe changes, refresh its case snapshot:
+Use a run ID such as `<date>-<short-git-sha>-<github-handle>`. Do not commit intermediate
+manifests, caches, model data, logs containing secrets, or Kubernetes credentials.
 
-```bash
-python components/src/dynamo/profiler/tests/sweeper/run_cases.py \
-  --sync-references \
-  qwen3-32b-vllm-disagg
-```
+## Related test suites
 
-Omit the case name to refresh every snapshot. Review the resulting diffs and update
-`reference.revision` in each affected `case.yaml` to the commit containing the source recipe.
+- `tests/deploy/test_dgdr.py` tests the current DGDR API and controller lifecycle.
+- `tests/deploy/test_dgdr_h100.py` is the existing fixed H100 compatibility matrix.
+- `tests/deploy/test_dgd.py` supplies the DGD readiness and inference behavior reused here.
+- `tests/deploy/test_sweeper_cases.py` connects this suite's generated DGDs to that DGD behavior.
+
+These suites are complementary. This suite does not supersede or remove them.

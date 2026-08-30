@@ -1,7 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-description: Qwen3-32B vLLM aggregated comparison against the maintained recipe.
-reference:
+description: Qwen3-32B vLLM aggregated recipe regression.
+model: Qwen3-32B
+backend: vllm
+deploymentMode: agg
+hardware:
+  gpuCount: 16
+  gpuSkus: [h200]
+recipe:
   source: recipes/qwen3-32b/vllm/agg-round-robin/deploy.yaml
-  revision: f224042b0fbc856faf156cb3499b2e7a534e24f8
+sweeper:
+  status: supported

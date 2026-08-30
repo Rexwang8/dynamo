@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import yaml
+
 from dynamo.profiler.tests.sweeper import run_cases
 
 pytestmark = [
@@ -19,23 +20,36 @@ pytestmark = [
 ]
 
 
-def _write_case(case_path, *, backend="vllm") -> None:
+def _write_case(case_path, *, supported=True, backend="vllm") -> None:
     case_path.mkdir()
-    reference_source = "recipes/qwen3-32b/vllm/disagg-kv-router/deploy.yaml"
     (case_path / "case.yaml").write_text(
         yaml.safe_dump(
             {
                 "description": "Temporary comparison case",
-                "reference": {
-                    "source": reference_source,
-                    "revision": run_cases._git_revision(),
+                "model": "Qwen3-32B",
+                "backend": backend,
+                "deploymentMode": "disagg",
+                "hardware": {"gpuCount": 8, "gpuSkus": ["h200", "a100"]},
+                "recipe": {
+                    "source": (
+                        "recipes/qwen3-32b/vllm/"
+                        "disagg-kv-router/deploy.yaml"
+                    )
                 },
-            }
+                "sweeper": {
+                    "status": "supported" if supported else "unsupported",
+                    **(
+                        {}
+                        if supported
+                        else {"reason": "Not yet represented in AIC."}
+                    ),
+                },
+            },
+            sort_keys=False,
         )
     )
-    (case_path / "recipe-dgd.yaml").write_text(
-        (run_cases._REPOSITORY_ROOT / reference_source).read_text()
-    )
+    if not supported:
+        return
     (case_path / "dgdr-v1beta1.yaml").write_text(
         yaml.safe_dump(
             {
@@ -59,6 +73,7 @@ def _write_case(case_path, *, backend="vllm") -> None:
                     "hardware_sku": "h200_sxm",
                     "gpu_budget": 8,
                     "backend": [backend],
+                    "deployment_mode": ["disagg"],
                 },
                 "workload": {"isl": 1024, "osl": 128},
             }
@@ -82,20 +97,43 @@ def _stub_runtime_image_derivation(monkeypatch) -> None:
     monkeypatch.setattr(run_cases, "_derive_runtime_image", derive)
 
 
-def test_load_case_uses_conventional_files_and_derives_dgd_options(tmp_path) -> None:
+def _write_profile(tmp_path, *, sku="a100_sxm", gpus=8):
+    profile_path = tmp_path / "cluster.yaml"
+    profile_path.write_text(
+        yaml.safe_dump(
+            {
+                "name": "contributor-cluster",
+                "profilerImage": "registry.example/dynamo-planner:test",
+                "hardware": {
+                    "gpuSku": sku,
+                    "vramMb": 81920,
+                    "totalGpus": gpus,
+                    "numGpusPerNode": gpus,
+                    "interconnect": "nvlink",
+                    "rdma": True,
+                },
+            }
+        )
+    )
+    return run_cases.load_hardware_profile(profile_path)
+
+
+def test_load_case_uses_matrix_metadata_and_derives_dgd_options(tmp_path) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
 
     case = run_cases.load_case(case_path, output_root=tmp_path / "output")
 
     assert case.name == "qwen"
+    assert case.matrix.recipe_source.endswith("disagg-kv-router/deploy.yaml")
     assert case.generation_options.runtime_image == (
         "nvcr.io/nvidia/ai-dynamo/vllm-runtime:1.5.0"
     )
     assert case.generation_options.num_gpus_per_node == 8
+    assert not (case_path / "recipe-dgd.yaml").exists()
 
 
-def test_case_environment_uses_generated_directory_and_restores_process(
+def test_case_environment_restores_process_environment(
     monkeypatch, tmp_path
 ) -> None:
     case_path = tmp_path / "qwen"
@@ -107,7 +145,6 @@ def test_case_environment_uses_generated_directory_and_restores_process(
     with run_cases._case_environment(case):
         assert os.environ["HF_HOME"] == str(case.cache_dir / "huggingface")
         assert os.environ["MPLCONFIGDIR"] == str(case.cache_dir / "matplotlib")
-        assert os.environ["XDG_CACHE_HOME"] == str(case.cache_dir)
 
     assert os.environ["HF_HOME"] == "/original/huggingface"
     assert "MPLCONFIGDIR" not in os.environ
@@ -117,125 +154,101 @@ def test_load_case_rejects_different_core_intent(tmp_path) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
     sweeper = yaml.safe_load((case_path / "sweeper.yaml").read_text())
-    sweeper["search_space"]["gpu_budget"] = 16
+    sweeper["search_space"]["model_name"] = "different/model"
     (case_path / "sweeper.yaml").write_text(yaml.safe_dump(sweeper))
 
-    with pytest.raises(ValueError, match="gpu_budget"):
+    with pytest.raises(ValueError, match="model_name"):
         run_cases.load_case(case_path, output_root=tmp_path / "output")
 
 
-def test_hardware_profile_overrides_both_inputs(tmp_path) -> None:
+def test_compatible_hardware_profile_overrides_both_inputs(tmp_path) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
-    profile_path = tmp_path / "cluster.yaml"
-    profile_path.write_text(
-        yaml.safe_dump(
-            {
-                "name": "contributor-cluster",
-                "profilerImage": "registry.example/dynamo-planner:test",
-                "hardware": {
-                    "gpuSku": "a100_sxm",
-                    "vramMb": 81920,
-                    "totalGpus": 4,
-                    "numGpusPerNode": 4,
-                    "interconnect": "nvlink",
-                    "rdma": True,
-                },
-            }
-        )
-    )
 
-    profile = run_cases.load_hardware_profile(profile_path)
     case = run_cases.load_case(
         case_path,
-        hardware_profile=profile,
+        hardware_profile=_write_profile(tmp_path),
         output_root=tmp_path / "output",
     )
 
     assert case.dgdr_input["hardware"]["gpuSku"] == "a100_sxm"
     assert case.dgdr_input["image"] == "registry.example/dynamo-planner:test"
     assert case.sweeper_input["search_space"]["hardware_sku"] == "a100_sxm"
-    assert case.sweeper_input["search_space"]["gpu_budget"] == 4
-    assert case.generation_options.num_gpus_per_node == 4
+    assert case.sweeper_input["search_space"]["gpu_budget"] == 8
 
 
-def test_hardware_profile_translates_gb200_sku_for_sweeper(tmp_path) -> None:
+@pytest.mark.parametrize(
+    ("sku", "gpus", "match"),
+    [
+        ("b200_sxm", 8, "not compatible"),
+        ("h200_sxm", 4, "does not match"),
+    ],
+)
+def test_hardware_profile_rejects_non_matrix_configuration(
+    tmp_path, sku, gpus, match
+) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
-    profile_path = tmp_path / "cluster.yaml"
-    profile_path.write_text(
-        yaml.safe_dump(
-            {
-                "name": "gb200-cluster",
-                "hardware": {
-                    "gpuSku": "gb200_sxm",
-                    "totalGpus": 8,
-                    "numGpusPerNode": 4,
-                },
-            }
+
+    with pytest.raises(run_cases.IncompatibleHardwareError, match=match):
+        run_cases.load_case(
+            case_path,
+            hardware_profile=_write_profile(tmp_path, sku=sku, gpus=gpus),
+            output_root=tmp_path / "output",
         )
+
+
+def test_hardware_profile_translates_gb200_for_sweeper(tmp_path) -> None:
+    case_path = tmp_path / "qwen"
+    _write_case(case_path)
+    metadata = yaml.safe_load((case_path / "case.yaml").read_text())
+    metadata["hardware"]["gpuSkus"] = ["gb200"]
+    (case_path / "case.yaml").write_text(
+        yaml.safe_dump(metadata, sort_keys=False)
     )
 
     case = run_cases.load_case(
         case_path,
-        hardware_profile=run_cases.load_hardware_profile(profile_path),
+        hardware_profile=_write_profile(tmp_path, sku="gb200_sxm"),
         output_root=tmp_path / "output",
     )
 
-    assert case.dgdr_input["hardware"]["gpuSku"] == "gb200_sxm"
     assert case.sweeper_input["search_space"]["hardware_sku"] == "gb200"
 
 
-def test_load_case_rejects_reference_recipe_drift(tmp_path) -> None:
-    case_path = tmp_path / "qwen"
-    _write_case(case_path)
-    (case_path / "recipe-dgd.yaml").write_text("kind: NotTheRecipe\n")
+def test_catalog_matches_complete_issue_matrix(tmp_path) -> None:
+    case_paths = sorted(
+        path for path in run_cases._CASES_ROOT.iterdir() if path.is_dir()
+    )
+    matrix = [
+        run_cases.load_matrix_case(path, output_root=tmp_path / "output")
+        for path in case_paths
+    ]
 
-    with pytest.raises(ValueError, match="has drifted"):
+    assert len(matrix) == 29
+    assert sum(case.runnable for case in matrix) == 8
+    assert sum(not case.runnable for case in matrix) == 21
+    assert all(
+        (run_cases._REPOSITORY_ROOT / case.recipe_source).exists()
+        or not case.runnable
+        for case in matrix
+    )
+
+
+def test_unsupported_case_requires_only_metadata(tmp_path) -> None:
+    case_path = tmp_path / "pending"
+    _write_case(case_path, supported=False)
+
+    matrix = run_cases.load_matrix_case(
+        case_path, output_root=tmp_path / "output"
+    )
+
+    assert not matrix.runnable
+    with pytest.raises(ValueError, match="unsupported"):
         run_cases.load_case(case_path, output_root=tmp_path / "output")
 
 
-@pytest.mark.parametrize(
-    "case_name",
-    [
-        "gpt-oss-120b-trtllm-agg",
-        "gpt-oss-120b-trtllm-disagg",
-        "qwen3-235b-fp8-trtllm-agg",
-        "qwen3-235b-fp8-trtllm-disagg",
-        "qwen3-32b-fp8-trtllm-agg",
-        "qwen3-32b-fp8-trtllm-disagg",
-        "qwen3-32b-vllm-agg",
-        "qwen3-32b-vllm-disagg",
-    ],
-)
-def test_repository_cases_follow_the_convention(case_name, tmp_path) -> None:
-    case = run_cases.load_case(
-        run_cases._CASES_ROOT / case_name,
-        output_root=tmp_path / "output",
-    )
-
-    assert case.dgdr_input["model"]
-    assert len(case.sweeper_input["search_space"]["deployment_mode"]) == 1
-    assert case.reference_path.is_file()
-
-
-def test_sync_reference_snapshot_restores_declared_recipe(tmp_path) -> None:
-    case_path = tmp_path / "qwen"
-    _write_case(case_path)
-    (case_path / "recipe-dgd.yaml").write_text("stale\n")
-
-    run_cases.sync_reference_snapshot(case_path)
-
-    source = (
-        run_cases._REPOSITORY_ROOT
-        / (yaml.safe_load((case_path / "case.yaml").read_text())["reference"]["source"])
-    )
-    assert (case_path / "recipe-dgd.yaml").read_text() == source.read_text()
-
-
-def test_sweeper_runs_once_and_renders_same_candidate_twice(
-    monkeypatch, tmp_path
-) -> None:
+def test_run_case_records_each_generation_phase(monkeypatch, tmp_path) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
     case = run_cases.load_case(case_path, output_root=tmp_path / "output")
@@ -250,33 +263,31 @@ def test_sweeper_runs_once_and_renders_same_candidate_twice(
         metrics={"throughput": 3.0},
         objectives=None,
     )
-    sweep_calls = []
     render_calls = []
-
+    monkeypatch.setattr(run_cases, "_run_v1_profiler", lambda _case: None)
     monkeypatch.setattr(run_cases, "load_sweep_config", lambda _path: config)
-
-    def fake_sweep(received_config):
-        sweep_calls.append(received_config)
-        return SimpleNamespace(candidates=[candidate])
+    monkeypatch.setattr(
+        run_cases,
+        "run_sweep",
+        lambda _config: SimpleNamespace(candidates=[candidate]),
+    )
 
     def fake_render(received, workload, options, *, dgd_name, renderer):
         render_calls.append((received, workload, options, dgd_name, renderer))
         return f"kind: DynamoGraphDeployment\nrenderer: {renderer}\n"
 
-    monkeypatch.setattr(run_cases, "run_sweep", fake_sweep)
     monkeypatch.setattr(run_cases, "render_dgd", fake_render)
 
-    run_cases._run_sweeper_renderers(case)
+    phases = run_cases.run_case(case)
 
-    assert sweep_calls == [config]
+    assert {result["status"] for result in phases.values()} == {"passed"}
     assert [call[0] for call in render_calls] == [candidate, candidate]
     assert [call[-1] for call in render_calls] == ["aic", "direct"]
-    assert (case.generated_dir / "sweeper-candidate.yaml").is_file()
-    assert (case.generated_dir / "sweeper-aic-dgd.yaml").is_file()
-    assert (case.generated_dir / "sweeper-direct-dgd.yaml").is_file()
 
 
-def test_renderer_failure_does_not_hide_other_renderer(monkeypatch, tmp_path) -> None:
+def test_renderer_failure_is_reported_without_hiding_other_phase(
+    monkeypatch, tmp_path
+) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
     case = run_cases.load_case(case_path, output_root=tmp_path / "output")
@@ -291,7 +302,7 @@ def test_renderer_failure_does_not_hide_other_renderer(monkeypatch, tmp_path) ->
         metrics={},
         objectives=None,
     )
-
+    monkeypatch.setattr(run_cases, "_run_v1_profiler", lambda _case: None)
     monkeypatch.setattr(run_cases, "load_sweep_config", lambda _path: config)
     monkeypatch.setattr(
         run_cases,
@@ -306,48 +317,45 @@ def test_renderer_failure_does_not_hide_other_renderer(monkeypatch, tmp_path) ->
 
     monkeypatch.setattr(run_cases, "render_dgd", render)
 
-    with pytest.raises(RuntimeError, match="aic: missing bridge"):
-        run_cases._run_sweeper_renderers(case)
+    phases = run_cases.run_case(case)
 
-    assert not (case.generated_dir / "sweeper-aic-dgd.yaml").exists()
-    assert (case.generated_dir / "sweeper-aic-error.txt").read_text() == (
-        "missing bridge\n"
-    )
-    assert (case.generated_dir / "sweeper-direct-dgd.yaml").is_file()
-    assert not (case.generated_dir / "sweeper-direct-error.txt").exists()
+    assert phases["sweeper-aic-materialization"]["status"] == "failed"
+    assert phases["sweeper-direct-materialization"]["status"] == "passed"
+    assert (
+        case.generated_dir / "sweeper-aic-error.txt"
+    ).read_text() == "missing bridge\n"
 
 
-def test_report_records_scope_hardware_and_artifacts(monkeypatch, tmp_path) -> None:
+def test_report_contains_statuses_not_generated_artifact_inventory(
+    monkeypatch, tmp_path
+) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
     case = run_cases.load_case(case_path, output_root=tmp_path / "output")
-    run_cases._write_resolved_inputs(case)
-    (case.generated_dir / "sweeper-candidate.yaml").write_text("score: 1\n")
     monkeypatch.setattr(run_cases, "_git_revision", lambda: "abc123")
-    monkeypatch.setattr(run_cases, "_package_version", lambda package: f"{package}-1")
+    monkeypatch.setattr(
+        run_cases, "_package_version", lambda package: f"{package}-1"
+    )
     timestamp = datetime(2026, 8, 29, tzinfo=timezone.utc)
+    phases = run_cases._empty_phases()
+    phases["existing-profiler-generation"] = run_cases._phase("passed")
 
     run_cases.write_report(
-        case,
+        case.matrix,
         tested_by="@contributor",
         started_at=timestamp,
         finished_at=timestamp,
-        error=None,
+        phases=phases,
+        resolved_hardware=case.dgdr_input["hardware"],
     )
 
-    report = json.loads((case.generated_dir / "report.json").read_text())
-    assert report["scope"] == "offline-generation"
-    assert report["status"] == "passed"
-    assert report["testedBy"] == "@contributor"
-    assert report["hardware"]["gpuSku"] == "h200_sxm"
-    assert report["reference"]["source"].startswith("recipes/")
-    assert any(
-        artifact["path"] == "sweeper-candidate.yaml" and artifact["present"]
-        for artifact in report["artifacts"]
-    )
-    markdown = (case.generated_dir / "report.md").read_text()
-    assert "does not prove" in markdown
-    assert "@contributor" in markdown
+    report = json.loads(case.matrix.report_path.read_text())
+    assert report["schemaVersion"] == 2
+    assert report["phases"]["existing-profiler-generation"]["status"] == "passed"
+    assert report["recipe"]["source"].startswith("recipes/")
+    assert "artifacts" not in report
+    assert "candidate" not in report
+    assert "revision" not in report["recipe"]
 
     run_cases.record_cluster_result(
         case.generated_dir,
@@ -355,10 +363,39 @@ def test_report_records_scope_hardware_and_artifacts(monkeypatch, tmp_path) -> N
         status="passed",
         duration_seconds=12.5,
         error=None,
-        inventory={"gpuProducts": {"Example GPU": {"nodes": 2, "gpus": 8}}},
+        inventory={"gpuProducts": {"NVIDIA H200": {"nodes": 1, "gpus": 8}}},
     )
 
-    report = json.loads((case.generated_dir / "report.json").read_text())
+    report = json.loads(case.matrix.report_path.read_text())
     assert report["scope"] == "cluster-validation"
-    assert report["clusterValidation"]["variants"]["sweeper-aic"]["status"] == "passed"
-    assert "Cluster Validation" in (case.generated_dir / "report.md").read_text()
+    assert report["clusterValidation"]["variants"]["sweeper-aic"]["status"] == (
+        "passed"
+    )
+    assert "Phase Status" in (case.generated_dir / "report.md").read_text()
+
+
+def test_cluster_variants_require_a_successful_generation_phase() -> None:
+    phases = run_cases._empty_phases()
+    phases["existing-profiler-generation"] = run_cases._phase("passed")
+    phases["sweeper-aic-materialization"] = run_cases._phase("failed")
+    report = {"status": "failed", "phases": phases}
+
+    assert run_cases.eligible_cluster_variants(
+        report,
+        ["dgdr-v1beta1", "sweeper-aic", "reference"],
+    ) == ["dgdr-v1beta1", "reference"]
+
+    report["status"] = "unsupported"
+    assert not run_cases.eligible_cluster_variants(report, ["reference"])
+
+
+def test_compatible_gpu_count_uses_kubernetes_product_labels() -> None:
+    inventory = {
+        "gpuProducts": {
+            "NVIDIA H200 NVL": {"nodes": 2, "gpus": 8},
+            "NVIDIA B200": {"nodes": 1, "gpus": 4},
+        }
+    }
+
+    assert run_cases.compatible_gpu_count(("h100", "h200"), inventory) == 8
+    assert run_cases.compatible_gpu_count(("gb200",), inventory) == 0

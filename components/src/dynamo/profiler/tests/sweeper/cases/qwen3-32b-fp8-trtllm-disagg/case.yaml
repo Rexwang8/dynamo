@@ -1,7 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-description: Qwen3-32B FP8 TensorRT-LLM disaggregated comparison against the maintained recipe.
-reference:
+description: Qwen3-32B FP8 TensorRT-LLM disaggregated recipe regression.
+model: Qwen3-32B FP8
+backend: trtllm
+deploymentMode: disagg
+hardware:
+  gpuCount: 8
+  gpuSkus: [h100, h200, a100]
+recipe:
   source: recipes/qwen3-32b-fp8/trtllm/disagg/deploy.yaml
-  revision: f224042b0fbc856faf156cb3499b2e7a534e24f8
+sweeper:
+  status: supported

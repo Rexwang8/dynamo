@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: DeepSeek-V3.2-NVFP4 TensorRT-LLM disaggregated recipe regression.
+model: DeepSeek-V3.2-NVFP4
+backend: trtllm
+deploymentMode: disagg
+hardware:
+  gpuCount: 32
+  gpuSkus: [gb200]
+recipe:
+  source: recipes/deepseek-v32-fp4/trtllm/disagg-kv-router/deploy.yaml
+sweeper:
+  status: unsupported
+  reason: AI Configurator currently lists this model and SKU combination as failing.

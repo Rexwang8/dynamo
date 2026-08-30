@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: Llama-3.3-70B FP8 vLLM single-node disaggregated recipe regression.
+model: Llama-3.3-70B FP8
+backend: vllm
+deploymentMode: disagg single-node
+hardware:
+  gpuCount: 8
+  gpuSkus: [h100, h200]
+recipe:
+  source: recipes/llama-3-70b/vllm/disagg-single-node/deploy.yaml
+sweeper:
+  status: unsupported
+  reason: Llama-3.3-70B FP8 is not currently represented in the AI Configurator support matrix.

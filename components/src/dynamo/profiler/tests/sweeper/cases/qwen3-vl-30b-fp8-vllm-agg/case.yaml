@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: Qwen3-VL-30B FP8 vLLM aggregated multimodal recipe regression.
+model: Qwen3-VL-30B FP8
+backend: vllm
+deploymentMode: agg multimodal
+hardware:
+  gpuCount: 1
+  gpuSkus: [gb200]
+recipe:
+  source: recipes/qwen3-vl-30b/vllm/agg-embedding-cache/deploy.yaml
+sweeper:
+  status: unsupported
+  reason: Qwen3-VL-30B FP8 is not currently represented in the AI Configurator support matrix.

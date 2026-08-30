@@ -114,12 +114,12 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--sweeper-output-dir",
         type=Path,
         default=None,
-        help="Generated Sweeper comparison output root to validate on this cluster.",
+        help="DGDR and Sweeper matrix output root to validate on this cluster.",
     )
     parser.addoption(
         "--sweeper-variants",
         default="dgdr-v1beta1,sweeper-aic,reference",
-        help="Comma-separated generated DGD variants to validate.",
+        help="Comma-separated generated or reference DGD variants to validate.",
     )
 
 

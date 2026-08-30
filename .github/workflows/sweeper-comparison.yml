@@ -1,13 +1,13 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-name: Sweeper DGD comparison
+name: DGDR and Sweeper recipe matrix
 
 on:
   workflow_dispatch:
     inputs:
       cases:
-        description: Space-separated case names; leave empty to run every case
+        description: Space-separated case names; leave empty for all 29 matrix rows
         required: false
         type: string
       gpu_sku:
@@ -15,7 +15,7 @@ on:
         required: true
         type: string
       total_gpus:
-        description: GPU budget available to the generated deployment
+        description: GPU count from the selected recipe row
         required: true
         type: number
       gpus_per_node:
@@ -99,7 +99,7 @@ jobs:
             --report \
             --tested-by "${GITHUB_ACTOR}" \
             "${case_args[@]}"
-      - name: Upload comparison reports
+      - name: Upload reports and temporary diagnostics
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

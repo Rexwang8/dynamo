@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: Kimi-K2.5-NVFP4 TensorRT-LLM aggregated speculative-decoding recipe regression.
+model: Kimi-K2.5-NVFP4
+backend: trtllm
+deploymentMode: agg SpecDec
+hardware:
+  gpuCount: 32
+  gpuSkus: [b200]
+recipe:
+  source: recipes/kimi-k2.5/trtllm/agg/nvidia/deploy-specdec.yaml
+sweeper:
+  status: unsupported
+  reason: Kimi-K2.5-NVFP4 is not currently represented in the AI Configurator support matrix.

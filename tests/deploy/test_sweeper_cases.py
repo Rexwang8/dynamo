@@ -14,7 +14,13 @@ from typing import Any
 
 import pytest
 import yaml
-from dynamo.profiler.tests.sweeper.run_cases import record_cluster_result
+
+from dynamo.profiler.tests.sweeper.run_cases import (
+    _REPOSITORY_ROOT,
+    compatible_gpu_count,
+    eligible_cluster_variants,
+    record_cluster_result,
+)
 
 from tests.deploy.conftest import DeploymentTarget, _deploy_test_call_report_key
 from tests.deploy.dgd_utils import DeploymentSpec
@@ -33,13 +39,13 @@ _VARIANT_FILES = {
     "dgdr-v1beta1": "dgdr-v1beta1-dgd.yaml",
     "sweeper-aic": "sweeper-aic-dgd.yaml",
     "sweeper-direct": "sweeper-direct-dgd.yaml",
-    "reference": "reference-dgd.yaml",
 }
+_VARIANTS = {*_VARIANT_FILES, "reference"}
 
 
 @dataclass(frozen=True)
 class SweeperDeploymentTarget:
-    """One generated DGD and the report it updates after cluster validation."""
+    """One generated or reference DGD and its cluster-validation report."""
 
     case_name: str
     variant: str
@@ -47,7 +53,8 @@ class SweeperDeploymentTarget:
     deployment_mode: str
     output_dir: Path
     yaml_path: Path
-    resources_path: Path | None
+    gpu_count: int
+    gpu_skus: tuple[str, ...]
 
     @property
     def test_id(self) -> str:
@@ -56,7 +63,7 @@ class SweeperDeploymentTarget:
 
 def _selected_variants(value: str) -> list[str]:
     variants = [item.strip() for item in value.split(",") if item.strip()]
-    unknown = sorted(set(variants) - set(_VARIANT_FILES))
+    unknown = sorted(set(variants) - _VARIANTS)
     if unknown:
         raise pytest.UsageError(
             f"unknown --sweeper-variants value(s): {', '.join(unknown)}"
@@ -73,24 +80,18 @@ def _discover_targets(
     if not output_root.is_dir():
         raise pytest.UsageError(f"--sweeper-output-dir does not exist: {output_root}")
     for case_dir in sorted(path for path in output_root.iterdir() if path.is_dir()):
-        sweeper_path = case_dir / "resolved-sweeper.yaml"
         report_path = case_dir / "report.json"
-        if not sweeper_path.is_file() or not report_path.is_file():
+        if not report_path.is_file():
             continue
-        sweeper = yaml.safe_load(sweeper_path.read_text())
-        search_space = sweeper.get("search_space", {})
-        backend_values = search_space.get("backend", [])
-        if not isinstance(backend_values, list) or len(backend_values) != 1:
-            raise pytest.UsageError(
-                f"{sweeper_path} must contain one search_space.backend"
+        report = json.loads(report_path.read_text())
+        intent = report["intent"]
+        expected_hardware = report["expectedHardware"]
+        for variant in eligible_cluster_variants(report, variants):
+            yaml_path = (
+                _REPOSITORY_ROOT / report["recipe"]["source"]
+                if variant == "reference"
+                else case_dir / _VARIANT_FILES[variant]
             )
-        mode_values = search_space.get("deployment_mode", [])
-        if not isinstance(mode_values, list) or len(mode_values) != 1:
-            raise pytest.UsageError(
-                f"{sweeper_path} must contain one search_space.deployment_mode"
-            )
-        for variant in variants:
-            yaml_path = case_dir / _VARIANT_FILES[variant]
             if not yaml_path.is_file():
                 raise pytest.UsageError(
                     f"{case_dir.name}: requested {variant} artifact is missing: "
@@ -100,16 +101,12 @@ def _discover_targets(
                 SweeperDeploymentTarget(
                     case_name=case_dir.name,
                     variant=variant,
-                    backend=backend_values[0],
-                    deployment_mode=mode_values[0],
+                    backend=intent["backend"],
+                    deployment_mode=intent["deploymentMode"].split()[0],
                     output_dir=case_dir,
                     yaml_path=yaml_path,
-                    resources_path=(
-                        case_dir / "reference-resources.yaml"
-                        if variant == "reference"
-                        and (case_dir / "reference-resources.yaml").is_file()
-                        else None
-                    ),
+                    gpu_count=expected_hardware["gpuCount"],
+                    gpu_skus=tuple(expected_hardware["gpuSkus"]),
                 )
             )
     if not targets:
@@ -164,6 +161,20 @@ def _cluster_inventory() -> dict[str, Any]:
     return {"gpuProducts": products}
 
 
+def _validate_cluster_hardware(
+    target: SweeperDeploymentTarget, inventory: dict[str, Any]
+) -> None:
+    products = inventory.get("gpuProducts")
+    if not isinstance(products, dict) or not products:
+        pytest.fail(f"could not detect cluster GPU inventory: {inventory}")
+    compatible_gpus = compatible_gpu_count(target.gpu_skus, inventory)
+    if compatible_gpus < target.gpu_count:
+        pytest.fail(
+            f"{target.test_id} requires {target.gpu_count} GPUs from "
+            f"{', '.join(target.gpu_skus)}; detected {inventory}"
+        )
+
+
 def _replace_resource_names(value: Any, replacements: dict[str, str]) -> Any:
     if isinstance(value, dict):
         return {
@@ -183,24 +194,32 @@ def prepared_deployment_path(
     namespace: str,
     tmp_path: Path,
 ):
-    """Apply uniquely named reference resources and return the matching DGD."""
-    if (
-        sweeper_deployment_target is None
-        or sweeper_deployment_target.resources_path is None
-    ):
-        yield (
-            sweeper_deployment_target.yaml_path
-            if sweeper_deployment_target is not None
-            else None
-        )
+    """Extract one DGD and apply uniquely named supporting resources."""
+    if sweeper_deployment_target is None:
+        yield None
         return
 
-    resources = [
+    documents = [
         document
         for document in yaml.safe_load_all(
-            sweeper_deployment_target.resources_path.read_text()
+            sweeper_deployment_target.yaml_path.read_text()
         )
         if document
+    ]
+    dgds = [
+        document
+        for document in documents
+        if document.get("kind") == "DynamoGraphDeployment"
+    ]
+    if len(dgds) != 1:
+        pytest.fail(
+            f"{sweeper_deployment_target.yaml_path} must contain exactly one "
+            "DynamoGraphDeployment"
+        )
+    resources = [
+        document
+        for document in documents
+        if document.get("kind") != "DynamoGraphDeployment"
     ]
     digest = hashlib.sha1(
         sweeper_deployment_target.test_id.encode(),
@@ -214,16 +233,12 @@ def prepared_deployment_path(
         metadata["name"] = replacements[original_name]
         metadata["namespace"] = namespace
     resources = _replace_resource_names(resources, replacements)
-    dgd = next(
-        document
-        for document in yaml.safe_load_all(
-            sweeper_deployment_target.yaml_path.read_text()
-        )
-        if document
-    )
-    dgd = _replace_resource_names(dgd, replacements)
+    dgd = _replace_resource_names(dgds[0], replacements)
     prepared_path = tmp_path / sweeper_deployment_target.yaml_path.name
     prepared_path.write_text(yaml.safe_dump(dgd, sort_keys=False))
+    if not resources or not namespace:
+        yield prepared_path
+        return
     resource_yaml = yaml.safe_dump_all(resources, sort_keys=False)
     applied = kubectl("apply", "-n", namespace, "-f", "-", input_=resource_yaml)
     if applied.returncode != 0:
@@ -287,6 +302,10 @@ async def test_sweeper_generated_dgd(
     if not namespace:
         pytest.skip("--namespace is required for live-cluster validation")
     assert prepared_deployment_path is not None
+    _validate_cluster_hardware(
+        sweeper_deployment_target,
+        _cluster_inventory(),
+    )
     deployment_spec = DeploymentSpec(str(prepared_deployment_path))
     deployment_spec.namespace = namespace
     digest = hashlib.sha1(

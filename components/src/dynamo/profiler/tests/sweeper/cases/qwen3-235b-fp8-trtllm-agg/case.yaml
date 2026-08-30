@@ -1,7 +1,14 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-description: Qwen3-235B FP8 TensorRT-LLM aggregated comparison against the Hopper recipe.
-reference:
+description: Qwen3-235B-A22B FP8 TensorRT-LLM aggregated recipe regression.
+model: Qwen3-235B-A22B FP8
+backend: trtllm
+deploymentMode: agg
+hardware:
+  gpuCount: 16
+  gpuSkus: [h100, h200]
+recipe:
   source: recipes/qwen3-235b-a22b-fp8/trtllm/agg/hopper/deploy.yaml
-  revision: f224042b0fbc856faf156cb3499b2e7a534e24f8
+sweeper:
+  status: supported

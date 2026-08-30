@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: DeepSeek-R1 SGLang 16-GPU-per-worker disaggregated recipe regression.
+model: DeepSeek-R1
+backend: sglang
+deploymentMode: disagg
+hardware:
+  gpuCount: 32
+  gpuSkus: [h200]
+recipe:
+  source: recipes/deepseek-r1/sglang/disagg-16gpu/deploy.yaml
+sweeper:
+  status: unsupported
+  reason: DeepSeek-R1 is not currently represented in the AI Configurator support matrix.

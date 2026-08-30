@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: Nemotron-3-Super 120B FP8 TensorRT-LLM disaggregated recipe regression.
+model: Nemotron-3-Super 120B FP8
+backend: trtllm
+deploymentMode: disagg
+hardware:
+  gpuCount: 4
+  gpuSkus: [h100, h200]
+recipe:
+  source: recipes/nemotron-3-super-fp8/trtllm/disagg/deploy.yaml
+sweeper:
+  status: unsupported
+  reason: Nemotron-3-Super 120B FP8 is not currently represented in the AI Configurator support matrix.

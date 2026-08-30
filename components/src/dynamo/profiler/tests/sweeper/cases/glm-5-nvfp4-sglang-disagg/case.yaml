@@ -1,0 +1,15 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: GLM-5-NVFP4 SGLang disaggregated recipe regression.
+model: GLM-5-NVFP4
+backend: sglang
+deploymentMode: disagg
+hardware:
+  gpuCount: 20
+  gpuSkus: [gb200]
+recipe:
+  source: recipes/glm-5-nvfp4/sglang/disagg/deploy.yaml
+sweeper:
+  status: unsupported
+  reason: AI Configurator currently lists this model and SKU combination as failing.
