@@ -110,6 +110,17 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default="",
         help="Secret containing the profiler's HF_TOKEN value.",
     )
+    parser.addoption(
+        "--sweeper-output-dir",
+        type=Path,
+        default=None,
+        help="Generated Sweeper comparison output root to validate on this cluster.",
+    )
+    parser.addoption(
+        "--sweeper-variants",
+        default="dgdr-v1beta1,sweeper-aic,reference",
+        help="Comma-separated generated DGD variants to validate.",
+    )
 
 
 @dataclass(frozen=True)
@@ -234,6 +245,7 @@ def _build_test_matrix(targets: List[DeploymentTarget]) -> Dict[str, List[str]]:
 ALL_DEPLOYMENT_TARGETS = _collect_all_targets()
 DEPLOY_TEST_MATRIX = _build_test_matrix(ALL_DEPLOYMENT_TARGETS)
 _deploy_test_failed_key: pytest.StashKey[bool] = pytest.StashKey()
+_deploy_test_call_report_key: pytest.StashKey[pytest.TestReport] = pytest.StashKey()
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -242,10 +254,13 @@ def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo):
 
     outcome = yield
     if call.when in ("setup", "call"):
+        report = outcome.get_result()
         item.stash[_deploy_test_failed_key] = (
             item.stash.get(_deploy_test_failed_key, False)
-            or outcome.get_result().failed
+            or report.failed
         )
+        if call.when == "call":
+            item.stash[_deploy_test_call_report_key] = report
 
 
 def _filter_targets(

@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: Qwen3-32B vLLM disaggregated comparison against the maintained recipe.
+reference:
+  source: recipes/qwen3-32b/vllm/disagg-kv-router/deploy.yaml
+  revision: f224042b0fbc856faf156cb3499b2e7a534e24f8

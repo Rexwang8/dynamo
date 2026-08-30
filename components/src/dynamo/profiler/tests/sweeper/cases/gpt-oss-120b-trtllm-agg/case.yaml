@@ -1,0 +1,7 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+description: GPT-OSS 120B TensorRT-LLM aggregated comparison against the maintained recipe.
+reference:
+  source: recipes/gpt-oss-120b/trtllm/agg/deploy.yaml
+  revision: f224042b0fbc856faf156cb3499b2e7a534e24f8
