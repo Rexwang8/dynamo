@@ -678,14 +678,22 @@ def run_case(case: ComparisonCase) -> dict[str, dict[str, Any]]:
 
 
 def _git_revision() -> str:
-    result = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=_REPOSITORY_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return result.stdout.strip()
+    try:
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=_REPOSITORY_ROOT,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        revision = os.environ.get("DYNAMO_COMMIT_SHA")
+        if revision:
+            return revision
+        raise RuntimeError(
+            "cannot determine the tested revision from git or DYNAMO_COMMIT_SHA"
+        )
 
 
 def _package_version(package: str) -> str:

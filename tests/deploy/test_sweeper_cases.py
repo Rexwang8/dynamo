@@ -194,6 +194,7 @@ def _replace_resource_names(value: Any, replacements: dict[str, str]) -> Any:
 def prepared_deployment_path(
     sweeper_deployment_target: SweeperDeploymentTarget | None,
     namespace: str,
+    request: pytest.FixtureRequest,
     tmp_path: Path,
 ):
     """Extract one DGD and apply uniquely named supporting resources."""
@@ -234,6 +235,9 @@ def prepared_deployment_path(
         replacements[original_name] = f"{original_name[:54]}-{digest}"
         metadata["name"] = replacements[original_name]
         metadata["namespace"] = namespace
+    model_cache_pvc = request.config.getoption("--model-cache-pvc")
+    if model_cache_pvc:
+        replacements["model-cache"] = model_cache_pvc
     resources = _replace_resource_names(resources, replacements)
     dgd = _replace_resource_names(dgds[0], replacements)
     prepared_path = tmp_path / sweeper_deployment_target.yaml_path.name

@@ -150,6 +150,19 @@ def test_case_environment_restores_process_environment(
     assert "MPLCONFIGDIR" not in os.environ
 
 
+def test_git_revision_uses_container_environment(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("DYNAMO_COMMIT_SHA", "container-sha")
+
+    def missing_git(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(run_cases.subprocess, "run", missing_git)
+
+    assert run_cases._git_revision() == "container-sha"
+
+
 def test_load_case_rejects_different_core_intent(tmp_path) -> None:
     case_path = tmp_path / "qwen"
     _write_case(case_path)
