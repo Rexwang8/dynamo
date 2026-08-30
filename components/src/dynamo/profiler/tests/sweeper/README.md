@@ -136,7 +136,7 @@ To preserve the issue #8469 recipe intent:
 
 - `gpuSku` must belong to the case's compatible GPU families.
 - `totalGpus` must equal that recipe row's GPU count.
-- `numGpusPerNode` describes the contributor's node shape and cannot exceed `totalGpus`.
+- `numGpusPerNode` describes the contributor's node shape and can exceed the deployment budget.
 
 For example, an H100 profile can run rows that list H100, including H100/H200 alternatives, but
 reports H200-only and GB200 rows as `not-applicable`. Run separate profiles when one cluster offers

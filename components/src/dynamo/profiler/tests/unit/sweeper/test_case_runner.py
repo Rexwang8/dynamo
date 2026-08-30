@@ -97,7 +97,7 @@ def _stub_runtime_image_derivation(monkeypatch) -> None:
     monkeypatch.setattr(run_cases, "_derive_runtime_image", derive)
 
 
-def _write_profile(tmp_path, *, sku="a100_sxm", gpus=8):
+def _write_profile(tmp_path, *, sku="a100_sxm", gpus=8, gpus_per_node=None):
     profile_path = tmp_path / "cluster.yaml"
     profile_path.write_text(
         yaml.safe_dump(
@@ -108,7 +108,7 @@ def _write_profile(tmp_path, *, sku="a100_sxm", gpus=8):
                     "gpuSku": sku,
                     "vramMb": 81920,
                     "totalGpus": gpus,
-                    "numGpusPerNode": gpus,
+                    "numGpusPerNode": gpus_per_node or gpus,
                     "interconnect": "nvlink",
                     "rdma": True,
                 },
@@ -175,6 +175,36 @@ def test_compatible_hardware_profile_overrides_both_inputs(tmp_path) -> None:
     assert case.dgdr_input["image"] == "registry.example/dynamo-planner:test"
     assert case.sweeper_input["search_space"]["hardware_sku"] == "a100_sxm"
     assert case.sweeper_input["search_space"]["gpu_budget"] == 8
+
+
+def test_node_capacity_can_exceed_recipe_gpu_budget(tmp_path) -> None:
+    case_path = tmp_path / "qwen"
+    _write_case(case_path)
+    metadata = yaml.safe_load((case_path / "case.yaml").read_text())
+    metadata["hardware"]["gpuCount"] = 2
+    (case_path / "case.yaml").write_text(
+        yaml.safe_dump(metadata, sort_keys=False)
+    )
+    dgdr = yaml.safe_load((case_path / "dgdr-v1beta1.yaml").read_text())
+    dgdr["hardware"]["totalGpus"] = 2
+    (case_path / "dgdr-v1beta1.yaml").write_text(yaml.safe_dump(dgdr))
+    sweeper = yaml.safe_load((case_path / "sweeper.yaml").read_text())
+    sweeper["search_space"]["gpu_budget"] = 2
+    (case_path / "sweeper.yaml").write_text(yaml.safe_dump(sweeper))
+
+    case = run_cases.load_case(
+        case_path,
+        hardware_profile=_write_profile(
+            tmp_path,
+            sku="h200_sxm",
+            gpus=2,
+            gpus_per_node=8,
+        ),
+        output_root=tmp_path / "output",
+    )
+
+    assert case.dgdr_input["hardware"]["totalGpus"] == 2
+    assert case.generation_options.num_gpus_per_node == 8
 
 
 @pytest.mark.parametrize(

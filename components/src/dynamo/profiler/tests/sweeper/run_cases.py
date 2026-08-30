@@ -165,10 +165,6 @@ def load_hardware_profile(path: Path) -> HardwareProfile:
     for field in ("totalGpus", "numGpusPerNode"):
         if not isinstance(hardware[field], int) or hardware[field] <= 0:
             raise ValueError(f"{path}: hardware.{field} must be a positive integer")
-    if hardware["numGpusPerNode"] > hardware["totalGpus"]:
-        raise ValueError(
-            f"{path}: hardware.numGpusPerNode cannot exceed hardware.totalGpus"
-        )
     profiler_image = value.get("profilerImage")
     if profiler_image is not None and (
         not isinstance(profiler_image, str) or not profiler_image
