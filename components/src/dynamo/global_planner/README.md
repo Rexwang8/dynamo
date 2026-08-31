@@ -175,6 +175,65 @@ started and then misbehaved at request time are now startup failures:
 - `intent_cache_ttl_seconds <= 0` — no cached intent is ever fresh, silently
   disabling all pool pairing.
 
+## Pool Priorities
+
+Pool priorities declare which pools should be served first when several compete
+for one GPU budget. They are declared at server start, in `--config`:
+
+```yaml
+priority:
+  default: 100                       # pools no selector matches
+  pools:
+    - selector: prod/chat            # participant: every pool under it
+      priority: 0
+    - selector: prod/chat/prefill    # one pool: overrides the line above
+      priority: 10
+    - selector: dev/*                # any deployment in the dev namespace
+      priority: 500
+```
+
+**`0` is the highest priority and larger numbers are less important.** This
+matches the plugin-stage `priority` convention in `dynamo.planner`, and is the
+opposite of `nvext.agent_hints.priority` and Kubernetes `PriorityClass` — those
+order individual requests and pods, whereas this orders capacity allocation
+between pools.
+
+`--default-pool-priority <n>` sets `priority.default` from the command line; the
+selector table itself can only be given via `--config`.
+
+### Selectors
+
+A selector is `<namespace>/<deployment>` to cover every pool of a participant, or
+`<namespace>/<deployment>/<sub_type>` to name one pool. Any segment may use glob
+wildcards, and a wildcard never spans a `/` — so `dev/*` covers every deployment
+in `dev` while `dev/*/prefill` covers only their prefill pools.
+
+The most specific match wins, independent of the order entries appear in the
+file: exact selectors beat globbed ones, and among equals a pool-level selector
+beats a participant-level one. Pools that match nothing take `priority.default`,
+which is also what a pool this GlobalPlanner has never seen receives.
+
+### Conditional priorities
+
+A policy is always an ordered, first-match-wins list of rules whose final rule is
+unconditional. `priority: <n>` is shorthand for exactly one such rule:
+
+```yaml
+    - selector: prod/chat
+      rules:
+        - priority: 0
+```
+
+Rule *conditions* — "this priority while traffic is above X", "that priority
+while the pool is breaching its SLA" — are not implemented yet, and a config that
+declares one is rejected at startup rather than silently treated as
+always-matching. The structure is in place so adding them does not change the
+declaration surface or any caller.
+
+> **Not consumed yet.** This release only declares and resolves priorities;
+> budget arbitration does not read them. Setting them changes nothing about
+> scaling decisions today.
+
 ## Behavior
 
 - If `--managed-namespaces` is set and `caller_namespace` is not authorized, Global Planner returns `error` and does not scale.

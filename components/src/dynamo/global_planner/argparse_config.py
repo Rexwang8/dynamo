@@ -124,6 +124,14 @@ Examples:
         help="Cached scale-intent from a pool is considered fresh for this many seconds (default: 360). This should be at least 2x the local planner's slowest tick interval so opposite-direction intents can overlap. Default throughput-based scaling ticks every 180s, so 360 covers two ticks.",
     )
 
+    parser.add_argument(
+        "--default-pool-priority",
+        type=int,
+        default=None,
+        dest="default_pool_priority",
+        help="Priority applied to pools no selector matches, including pools this GlobalPlanner has never seen. 0 is the highest priority; larger numbers are less important. Sets 'priority.default'; the full selector table can only be given via --config.",
+    )
+
     return parser
 
 
@@ -145,7 +153,7 @@ def resolve_config(args: argparse.Namespace) -> GlobalPlannerConfig:
         for field in _FLAG_FIELDS
         if getattr(args, field, None) is not None
     }
-    if not overrides:
+    if not overrides and getattr(args, "default_pool_priority", None) is None:
         return base
 
     if getattr(args, "config", None):
@@ -157,4 +165,16 @@ def resolve_config(args: argparse.Namespace) -> GlobalPlannerConfig:
                 f"CLI flags override --config values for: {', '.join(shadowed)}"
             )
 
-    return GlobalPlannerConfig.model_validate({**base.model_dump(), **overrides})
+    merged = {**base.model_dump(), **overrides}
+
+    # priority.default is nested, so it cannot ride the flat _FLAG_FIELDS merge.
+    # Overlay it on the dumped priority block to preserve any selector table
+    # that came from --config.
+    default_pool_priority = getattr(args, "default_pool_priority", None)
+    if default_pool_priority is not None:
+        merged["priority"] = {
+            **base.priority.model_dump(),
+            "default": default_pool_priority,
+        }
+
+    return GlobalPlannerConfig.model_validate(merged)
