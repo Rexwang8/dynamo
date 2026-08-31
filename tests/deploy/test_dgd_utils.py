@@ -5,7 +5,11 @@ import pytest
 
 from tests.deploy.dgd_utils import SCHEMA_V1ALPHA1, SCHEMA_V1BETA1, ServiceSpec
 
-pytestmark = pytest.mark.unit
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.pre_merge,
+    pytest.mark.gpu_0,
+]
 
 
 def test_model_resolves_shell_variable_from_v1alpha1_container_env() -> None:
