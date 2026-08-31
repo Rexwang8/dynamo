@@ -13,6 +13,7 @@ belong here.
 
 | GPU SKU | Case | Scope | Tested by | Revision | Report |
 | --- | --- | --- | --- | --- | --- |
+| H100 SXM | `qwen3-32b-fp8-trtllm-agg` | Cluster validation | ashnamehrotra | `2c3ccc681e` | [2026-08-31](h100/2026-08-31-2c3ccc681e-ashnamehrotra/qwen3-32b-fp8-trtllm-agg/report.md) |
 
 ## Contribution requirements
 
