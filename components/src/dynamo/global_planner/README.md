@@ -85,6 +85,12 @@ DYN_NAMESPACE=global-infra python -m dynamo.global_planner --max-total-gpus 16
 ```
 
 ```bash
+# Same settings supplied as a config file (JSON or YAML)
+DYN_NAMESPACE=global-infra python -m dynamo.global_planner \
+  --config /etc/global-planner/config.yaml
+```
+
+```bash
 # Fixed-total deployment: pin the cluster at 16 GPUs with cross-pool transfers
 DYN_NAMESPACE=global-infra python -m dynamo.global_planner \
   --min-total-gpus 16 --max-total-gpus 16
@@ -102,6 +108,7 @@ Optional environment variables:
 
 CLI arguments:
 
+- `--config <json-or-path>`: Inline JSON string or path to a JSON/YAML file holding any of the fields below. Mirrors how `dynamo.planner` is configured. Individual flags override matching fields from this file.
 - `--managed-namespaces <ns1> <ns2> ...`: Allowlist for `caller_namespace`. If omitted, accepts all namespaces.
 - `--environment kubernetes`: Execution environment (currently only `kubernetes` is supported).
 - `--no-operation`: Log incoming scale requests and return success without applying Kubernetes scaling.
@@ -134,6 +141,39 @@ Response fields:
 - `status`: `success` or `error`
 - `message`: status detail
 - `current_replicas`: map of observed replicas, for example `{"prefill": 3, "decode": 5}`
+
+## Configuration
+
+Every setting can be supplied either as an individual CLI flag or as a field in
+`--config`. The flags remain the primary surface; deployed DGDs pass them as
+container args and continue to work unchanged.
+
+```yaml
+# /etc/global-planner/config.yaml
+managed_namespaces:
+  - app-ns-1
+  - app-ns-2
+min_total_gpus: 16
+max_total_gpus: 16
+intent_cache_ttl_seconds: 360
+```
+
+When a field is set both ways, **the explicit flag wins**, so an operator's
+command line stays authoritative over a mounted config file:
+
+```bash
+# Ceiling raised to 32 for this run; every other field comes from the file
+DYN_NAMESPACE=global-infra python -m dynamo.global_planner \
+  --config /etc/global-planner/config.yaml --max-total-gpus 32
+```
+
+The merged result is validated at startup. Two configurations that previously
+started and then misbehaved at request time are now startup failures:
+
+- `min_total_gpus > max_total_gpus` — a band no total GPU count satisfies, which
+  would have denied every request on one edge or the other.
+- `intent_cache_ttl_seconds <= 0` — no cached intent is ever fresh, silently
+  disabling all pool pairing.
 
 ## Behavior
 

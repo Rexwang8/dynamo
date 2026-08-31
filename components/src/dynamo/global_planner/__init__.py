@@ -20,7 +20,9 @@ Usage:
 """
 
 __all__ = [
+    "GlobalPlannerConfig",
     "ScaleRequestHandler",
 ]
 
+from dynamo.global_planner.config import GlobalPlannerConfig
 from dynamo.global_planner.scale_handler import ScaleRequestHandler
