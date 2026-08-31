@@ -1028,6 +1028,11 @@ class TestToolCallingMultiTurn:
                 },
             ],
             tools=TOOLS_WEATHER,
+            # This test verifies that multiple tool results are synthesized into
+            # user-visible text. Disable Qwen3's optional thinking mode so model
+            # variability in closing the reasoning block cannot replace the
+            # final answer with reasoning-only output.
+            extra_body={"chat_template_kwargs": {"enable_thinking": False}},
         )
         assert_finish_reason(result, {"stop"})
         assert result.tool_calls == []
